@@ -6,16 +6,21 @@ import {
   CheckCircle2,
   EyeOff,
   Hourglass,
-  Paperclip,
   XCircle,
 } from "lucide-react";
 import { Bi } from "@/components/bilingual";
+import { AnswerResponseContent } from "@/components/assessments/answer-response-content";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireStudent } from "@/lib/auth/dal";
 import { getStudentAttemptResult } from "@/lib/data/assessments";
+import {
+  describeAnswerResponse,
+  type AnswerDisplayOption,
+  type AnswerDisplayPair,
+} from "@/lib/assessments/answer-display";
 import { createSignedSubmissionUrl } from "@/lib/assessments/storage";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -34,17 +39,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-type OptionLookup = Map<string, { text_en: string; text_ar: string | null }>;
-type PairLookup = Map<
-  string,
-  {
-    left_en: string;
-    left_ar: string | null;
-    right_en: string;
-    right_ar: string | null;
-    right_key: string;
-  }
->;
+type OptionLookup = Map<string, AnswerDisplayOption>;
+type PairLookup = Map<string, AnswerDisplayPair>;
 
 function fileNameFromPath(path: string | null): string | null {
   if (!path) {
@@ -354,31 +350,14 @@ export default async function StudentResultPage({
                     const answer = question.answer;
                     const awarded = answer?.marks_awarded ?? null;
                     const response = answer?.response ?? {};
-                    const selectedOptionId =
-                      typeof (response as { selectedOptionId?: unknown })
-                        .selectedOptionId === "string"
-                        ? ((response as { selectedOptionId: string })
-                            .selectedOptionId as string)
-                        : null;
-                    const trueFalse =
-                      typeof (response as { value?: unknown }).value ===
-                      "boolean"
-                        ? ((response as { value: boolean }).value as boolean)
-                        : null;
-                    const text =
-                      typeof (response as { text?: unknown }).text === "string"
-                        ? ((response as { text: string }).text as string)
-                        : null;
-                    const rawPairs = (response as { pairs?: unknown }).pairs;
-                    const pairEntries =
-                      rawPairs &&
-                      typeof rawPairs === "object" &&
-                      !Array.isArray(rawPairs)
-                        ? Object.entries(
-                            rawPairs as Record<string, string>,
-                          )
-                        : [];
                     const fileUrl = fileUrls.get(question.id) ?? null;
+                    const display = describeAnswerResponse({
+                      type: question.type,
+                      response,
+                      fileUrl,
+                      options,
+                      pairs,
+                    });
 
                     return (
                       <li
@@ -443,82 +422,14 @@ export default async function StudentResultPage({
                             />
                           </p>
 
-                          {selectedOptionId ? (
-                            <p className="mt-1 text-foreground">
-                              <Bi
-                                en={
-                                  options.get(selectedOptionId)?.text_en ??
-                                  selectedOptionId
-                                }
-                                ar=""
-                                hideSeparator
-                              />
-                            </p>
-                          ) : null}
-
-                          {trueFalse !== null ? (
-                            <p className="mt-1 text-foreground">
-                              <Bi
-                                en={trueFalse ? "True" : "False"}
-                                ar={trueFalse ? "صحيح" : "خطأ"}
-                              />
-                            </p>
-                          ) : null}
-
-                          {text ? (
-                            <p className="mt-1 whitespace-pre-wrap text-foreground">
-                              {text}
-                            </p>
-                          ) : null}
-
-                          {pairEntries.length > 0 ? (
-                            <ul className="mt-1 space-y-1">
-                              {pairEntries.map(([leftId, rightKey]) => {
-                                const pair = pairs.get(leftId);
-                                const right = pairs.get(rightKey);
-                                return (
-                                  <li key={leftId} className="text-foreground">
-                                    <Bi
-                                      en={`${pair?.left_en ?? leftId} → ${right?.right_en ?? rightKey}`}
-                                      ar=""
-                                      hideSeparator
-                                    />
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : null}
-
-                          {fileUrl ? (
-                            <p className="mt-1 inline-flex items-center gap-2">
-                              <Paperclip
-                                aria-hidden="true"
-                                className="size-4"
-                              />
-                              <a
-                                href={fileUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="font-semibold text-primary underline underline-offset-2"
-                              >
-                                {fileNameFromPath(answer?.file_path ?? null) ??
-                                  assessmentsUi.results.fileAnswer.en}
-                              </a>
-                            </p>
-                          ) : null}
-
-                          {!selectedOptionId &&
-                          trueFalse === null &&
-                          !text &&
-                          pairEntries.length === 0 &&
-                          !fileUrl ? (
-                            <p className="mt-1 text-muted-foreground">
-                              <Bi
-                                en={assessmentsUi.student.noAnswer.en}
-                                ar={assessmentsUi.student.noAnswer.en}
-                              />
-                            </p>
-                          ) : null}
+                          <AnswerResponseContent
+                            display={display}
+                            emptyLabel={assessmentsUi.student.noAnswer.en}
+                            fileLabel={
+                              fileNameFromPath(answer?.file_path ?? null) ??
+                              assessmentsUi.results.fileAnswer.en
+                            }
+                          />
                         </div>
 
                         {answer?.feedback_en ? (

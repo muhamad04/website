@@ -10,6 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireTeacher } from "@/lib/auth/dal";
 import { getAttemptForGrading } from "@/lib/data/assessments";
+import {
+  describeAnswerResponse,
+  type AnswerDisplayPair,
+} from "@/lib/assessments/answer-display";
 import { createSignedSubmissionUrl } from "@/lib/assessments/storage";
 import {
   assessmentsUi,
@@ -67,20 +71,37 @@ export default async function GradeAttemptPage({
     manualQuestions.map(async (question) => {
       const answer = answersByQuestion.get(question.id);
       const response = answer?.response ?? {};
-      const text =
-        typeof (response as { text?: unknown }).text === "string"
-          ? ((response as { text: string }).text as string)
-          : null;
-      const rawPairs = (response as { pairs?: unknown }).pairs;
-      const pairs =
-        rawPairs && typeof rawPairs === "object" && !Array.isArray(rawPairs)
-          ? Object.entries(rawPairs as Record<string, string>).map(
-              ([left, right]) => `${left} → ${right}`,
-            )
-          : [];
       const fileUrl = answer?.file_path
         ? await createSignedSubmissionUrl(answer.file_path)
         : null;
+      const options = new Map(
+        question.options.map((option) => [
+          option.id,
+          { text_en: option.text_en, text_ar: option.text_ar },
+        ]),
+      );
+      const pairs = new Map<string, AnswerDisplayPair>();
+
+      for (const pair of question.pairs) {
+        const entry = {
+          left_en: pair.left_text_en,
+          left_ar: pair.left_text_ar,
+          right_en: pair.right_text_en,
+          right_ar: pair.right_text_ar,
+          right_key: pair.right_key,
+        };
+
+        pairs.set(pair.id, entry);
+        pairs.set(pair.right_key, entry);
+      }
+
+      const display = describeAnswerResponse({
+        type: question.type,
+        response,
+        fileUrl,
+        options,
+        pairs,
+      });
 
       return {
         answer_id: answer?.id ?? `unanswered-${question.id}`,
@@ -97,9 +118,10 @@ export default async function GradeAttemptPage({
             : Number(answer.marks_awarded),
         feedback_en: answer?.feedback_en ?? null,
         feedback_ar: answer?.feedback_ar ?? null,
-        response_text: text,
-        response_pairs: pairs,
-        file_url: fileUrl,
+        has_response: display.hasResponse,
+        response_text: display.text,
+        response_lines: display.lines,
+        file_url: display.fileUrl,
         file_name: fileNameFromPath(answer?.file_path ?? null),
       };
     }),

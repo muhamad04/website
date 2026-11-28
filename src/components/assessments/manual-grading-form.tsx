@@ -6,6 +6,7 @@ import { Bi } from "@/components/bilingual";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
+import { AnswerResponseContent } from "@/components/assessments/answer-response-content";
 import { gradeAttemptAction } from "@/app/(app)/teacher/assessments/actions";
 import {
   assessmentErrorCopy,
@@ -25,8 +26,9 @@ export type GradingRow = {
   marks_awarded: number | null;
   feedback_en: string | null;
   feedback_ar: string | null;
+  has_response: boolean;
   response_text: string | null;
-  response_pairs: string[];
+  response_lines: string[];
   file_url: string | null;
   file_name: string | null;
 };
@@ -181,47 +183,21 @@ export function ManualGradingForm({
                   </div>
                 ) : null}
 
-                {row.file_url ? (
-                  <p className="mt-1">
-                    <a
-                      href={row.file_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-semibold text-primary underline underline-offset-2"
-                    >
-                      {row.file_name ??
-                        assessmentsUi.results.fileAnswer.en}{" "}
-                      · {assessmentsUi.results.fileAnswer.en}
-                    </a>
-                  </p>
-                ) : null}
-
-                {row.response_text ? (
-                  <p className="mt-1 whitespace-pre-wrap text-foreground">
-                    {row.response_text}
-                  </p>
-                ) : null}
-
-                {row.response_pairs.length > 0 ? (
-                  <ul className="mt-1 list-disc space-y-0.5 ps-5">
-                    {row.response_pairs.map((pair, pairIndex) => (
-                      <li key={pairIndex} className="text-foreground">
-                        {pair}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-
-                {!row.response_text &&
-                !row.file_url &&
-                row.response_pairs.length === 0 ? (
-                  <p className="mt-1 text-muted-foreground">
-                    <Bi
-                      en={assessmentsUi.results.noAnswer.en}
-                      ar={assessmentsUi.results.noAnswer.en}
-                    />
-                  </p>
-                ) : null}
+                <AnswerResponseContent
+                  display={{
+                    hasResponse: row.has_response,
+                    text: row.response_text,
+                    lines: row.response_lines,
+                    fileUrl: row.file_url,
+                  }}
+                  emptyLabel={assessmentsUi.results.noAnswer.en}
+                  fileLabel={
+                    row.file_name
+                      ? `${row.file_name} · ${assessmentsUi.results.fileAnswer.en}`
+                      : assessmentsUi.results.fileAnswer.en
+                  }
+                  linesClassName="list-disc ps-5"
+                />
               </div>
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
