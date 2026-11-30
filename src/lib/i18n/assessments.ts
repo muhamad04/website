@@ -37,11 +37,6 @@ export const assessmentsUi = {
     unpublish: bi("Unpublish", "إلغاء النشر"),
     delete: bi("Delete", "حذف"),
     deleting: bi("Deleting", "جارٍ الحذف"),
-    confirmDelete: bi("Delete this assessment?", "حذف هذا الاختبار؟"),
-    deleteWarning: bi(
-      "Sections and questions are removed with it. Assessments with attempts cannot be deleted.",
-      "تُحذف معه الأقسام والأسئلة. لا يمكن حذف اختبار له محاولات.",
-    ),
     viewResults: bi("Results", "النتائج"),
     backToList: bi("Back to assessments", "العودة إلى الاختبارات"),
     backToBuilder: bi("Back to builder", "العودة إلى المنشئ"),
@@ -68,6 +63,90 @@ export const assessmentsUi = {
     uploadReplace: bi("Replace file", "استبدال الملف"),
     grade: bi("Save grades", "حفظ الدرجات"),
     grading: bi("Saving grades", "جارٍ حفظ الدرجات"),
+  },
+  deletion: {
+    title: bi("Danger zone", "منطقة الخطر"),
+    description: bi(
+      "Permanently delete this assessment and every record that belongs to it. This cannot be undone.",
+      "احذف هذا الاختبار نهائيًا وكل سجل مرتبط به. لا يمكن التراجع عن هذا الإجراء.",
+    ),
+    warning: bi(
+      "This removes the assessment, sections, questions, options, matching pairs, attempts, answers, manual grades, feedback, audit events, import records and uploaded files. Student profiles, grades, classes and unrelated assessments are not affected.",
+      "يزيل هذا الاختبار والأقسام والأسئلة والخيارات وأزواج المطابقة والمحاولات والإجابات والتصحيح اليدوي والملاحظات وأحداث التدقيق وسجلات الاستيراد والملفات المرفوعة. لا تتأثر ملفات الطلاب والصفوف والفصول والاختبارات غير المرتبطة.",
+    ),
+    target: bi("Target assessment", "الاختبار المستهدف"),
+    idLabel: bi("Assessment ID", "معرّف الاختبار"),
+    summaryTitle: bi("What will be deleted", "ما سيتم حذفه"),
+    summaryHint: bi(
+      "These counts are read from the server immediately before deletion.",
+      "تُقرأ هذه الأعداد من الخادم قبل الحذف مباشرة.",
+    ),
+    sections: bi("Sections", "الأقسام"),
+    questions: bi("Questions", "الأسئلة"),
+    attempts: bi("Attempts", "المحاولات"),
+    answers: bi("Answers", "الإجابات"),
+    uploadedFiles: bi("Uploaded files", "الملفات المرفوعة"),
+    importRecords: bi("Import records", "سجلات الاستيراد"),
+    auditRecords: bi("Audit records", "سجلات التدقيق"),
+    submissionFiles: bi("Student submissions", "تسليمات الطلاب"),
+    importFiles: bi("Staged import files", "ملفات الاستيراد المؤقتة"),
+    deleteButton: bi("Delete permanently", "حذف نهائي"),
+    deleting: bi("Deleting permanently", "جارٍ الحذف النهائي"),
+    confirmTitle: bi("Confirm permanent deletion", "تأكيد الحذف النهائي"),
+    confirmHint: bi(
+      "Type the exact assessment title shown below. The server checks it again.",
+      "اكتب عنوان الاختبار الظاهر أدناه تمامًا. يتحقق الخادم منه مرة أخرى.",
+    ),
+    confirmLabel: bi("Assessment title", "عنوان الاختبار"),
+    confirmPlaceholder: bi("Type the exact title", "اكتب العنوان تمامًا"),
+    titleMismatch: bi(
+      "The title does not match exactly.",
+      "العنوان غير مطابق تمامًا.",
+    ),
+    cancel: bi("Cancel", "إلغاء"),
+    success: bi(
+      "Assessment permanently deleted.",
+      "تم حذف الاختبار نهائيًا.",
+    ),
+    successHint: bi(
+      "Its rows are gone. Old links, results and submission files are no longer available.",
+      "تمت إزالة سجلاته. الروابط القديمة والنتائج وملفات التسليم لم تعد متاحة.",
+    ),
+    cleanupIncomplete: bi(
+      "The assessment was deleted, but some files could not be removed.",
+      "تم حذف الاختبار، لكن تعذّرت إزالة بعض الملفات.",
+    ),
+    cleanupIncompleteHint: bi(
+      "The database deletion is already final. Retry the file cleanup; it only touches this assessment's recorded files.",
+      "حذف قاعدة البيانات نهائي بالفعل. أعد محاولة تنظيف الملفات؛ لن يلمس إلا ملفات هذا الاختبار المسجلة.",
+    ),
+    cleanupComplete: bi(
+      "File cleanup complete.",
+      "اكتمل تنظيف الملفات.",
+    ),
+    retryCleanup: bi("Retry file cleanup", "إعادة محاولة تنظيف الملفات"),
+    retryingCleanup: bi(
+      "Retrying file cleanup",
+      "جارٍ إعادة محاولة تنظيف الملفات",
+    ),
+    cleanupFailed: bi(
+      "File cleanup is still incomplete. Try again later.",
+      "تنظيف الملفات ما زال غير مكتمل. حاول لاحقًا.",
+    ),
+    cleanupPanelTitle: bi(
+      "Incomplete file cleanup",
+      "تنظيف الملفات غير مكتمل",
+    ),
+    cleanupPanelHint: bi(
+      "These assessments are already deleted, but some files remain in storage. Retry to remove only the files recorded for each assessment.",
+      "هذه الاختبارات محذوفة بالفعل، لكن بعض الملفات ما زالت في التخزين. أعد المحاولة لإزالة ملفات كل اختبار المسجلة فقط.",
+    ),
+    cleanupPanelAssessment: bi("Deleted assessment", "اختبار محذوف"),
+    unavailable: bi(
+      "Deletion details are unavailable. Refresh the page before deleting.",
+      "تفاصيل الحذف غير متاحة. حدّث الصفحة قبل الحذف.",
+    ),
+    backToList: bi("Back to assessments", "العودة إلى الاختبارات"),
   },
   filters: {
     search: bi("Search", "بحث"),
@@ -767,6 +846,14 @@ export const assessmentErrorCopy: Record<AssessmentErrorCode, Bilingual> = {
   assessment_has_attempts: bi(
     "Students have already attempted this assessment, so it cannot be deleted.",
     "بدأ الطلاب هذا الاختبار بالفعل، لذا لا يمكن حذفه.",
+  ),
+  confirmation_mismatch: bi(
+    "Type the exact assessment title to confirm permanent deletion.",
+    "اكتب عنوان الاختبار تمامًا لتأكيد الحذف النهائي.",
+  ),
+  cleanup_incomplete: bi(
+    "The assessment was deleted, but some files could not be removed. Retry cleanup.",
+    "تم حذف الاختبار، لكن تعذّرت إزالة بعض الملفات. أعد محاولة التنظيف.",
   ),
   assessment_no_questions: bi(
     "Add at least one question before publishing.",

@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import type {
   AssessmentAdminEvent,
   AssessmentAttemptRow,
+  AssessmentDeletionSummary,
   AssessmentDetail,
   AssessmentRecord,
   AssessmentSectionRecord,
@@ -299,6 +300,46 @@ export async function getAssessmentDetail(
     sections: assembled,
     questionCount: questions.length,
     totalMarks: questions.reduce((sum, question) => sum + Number(question.marks), 0),
+  };
+}
+
+/**
+ * Reads the server-derived counts for the permanent-delete panel. The browser
+ * never sends counts; the action re-checks everything again before deleting.
+ */
+export async function getAssessmentDeletionSummary(
+  assessmentId: string,
+): Promise<AssessmentDeletionSummary | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("assessment_deletion_summary", {
+    p_assessment_id: assessmentId,
+  });
+
+  if (error) {
+    console.error("assessment deletion summary failed", error.message);
+    return null;
+  }
+
+  if (!data || typeof data !== "object") {
+    return null;
+  }
+
+  const raw = data as Record<string, unknown>;
+  const count = (value: unknown): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  };
+
+  return {
+    sections: count(raw.sections),
+    questions: count(raw.questions),
+    attempts: count(raw.attempts),
+    answers: count(raw.answers),
+    submissionFiles: count(raw.submission_files),
+    imports: count(raw.imports),
+    importFiles: count(raw.import_files),
+    auditEvents: count(raw.audit_events),
+    uploadedFiles: count(raw.uploaded_files),
   };
 }
 

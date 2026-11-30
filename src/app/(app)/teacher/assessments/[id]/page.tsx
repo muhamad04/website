@@ -12,8 +12,8 @@ import {
 import { Bi } from "@/components/bilingual";
 import { PageHeader } from "@/components/layout/page-header";
 import {
+  AssessmentDangerZone,
   AssessmentPublishToggle,
-  DeleteAssessmentButton,
 } from "@/components/assessments/assessment-actions";
 import { SectionManager } from "@/components/assessments/section-manager";
 import { Alert } from "@/components/ui/alert";
@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireTeacher } from "@/lib/auth/dal";
 import {
+  getAssessmentDeletionSummary,
   getAssessmentDetail,
   listAssessmentAdminEvents,
 } from "@/lib/data/assessments";
@@ -64,7 +65,10 @@ export default async function AssessmentBuilderPage({
     notFound();
   }
 
-  const events = await listAssessmentAdminEvents(detail.id);
+  const [events, deletionSummary] = await Promise.all([
+    listAssessmentAdminEvents(detail.id),
+    getAssessmentDeletionSummary(detail.id),
+  ]);
   const justCreated = Boolean(query.created);
   const justUpdated = Boolean(query.updated);
   const questionSaved = Boolean(query.question);
@@ -306,10 +310,6 @@ export default async function AssessmentBuilderPage({
               ar={assessmentsUi.actions.addQuestion.en}
             />
           </Link>
-          <DeleteAssessmentButton
-            assessmentId={detail.id}
-            redirectToList
-          />
         </div>
       </div>
 
@@ -412,6 +412,12 @@ export default async function AssessmentBuilderPage({
           </ol>
         )}
       </div>
+
+      <AssessmentDangerZone
+        assessmentId={detail.id}
+        assessmentTitle={detail.title_en}
+        summary={deletionSummary}
+      />
     </div>
   );
 }

@@ -18,9 +18,13 @@ import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { AssessmentPublishToggle } from "@/components/assessments/assessment-actions";
+import {
+  AssessmentCleanupPanel,
+  AssessmentPublishToggle,
+} from "@/components/assessments/assessment-actions";
 import { requireTeacher } from "@/lib/auth/dal";
 import { listTeacherAssessments } from "@/lib/data/assessments";
+import { listPendingAssessmentCleanup } from "@/lib/assessments/deletion";
 import { listGradeOptions } from "@/lib/data/students";
 import {
   assessmentTypeCopy,
@@ -52,11 +56,13 @@ export default async function TeacherAssessmentsPage({
 
   const params = await searchParams;
   const filters = parseAssessmentFilters(params);
-  const [result, grades] = await Promise.all([
+  const [result, grades, cleanupQueue] = await Promise.all([
     listTeacherAssessments(filters),
     listGradeOptions(),
+    listPendingAssessmentCleanup(),
   ]);
   const filtered = hasAssessmentFilters(filters);
+  const justDeleted = Boolean(params.deleted);
 
   return (
     <div className="space-y-5">
@@ -105,6 +111,17 @@ export default async function TeacherAssessmentsPage({
           />
         </Alert>
       ) : null}
+
+      {justDeleted ? (
+        <Alert variant="success">
+          <Bi
+            en={assessmentsUi.deletion.success.en}
+            ar={assessmentsUi.deletion.success.en}
+          />
+        </Alert>
+      ) : null}
+
+      <AssessmentCleanupPanel items={cleanupQueue} />
 
       <form
         method="get"
