@@ -61,6 +61,9 @@ export const ASSESSMENT_ERROR_CODES = [
   "max_attempts_reached",
   "answer_invalid",
   "answer_too_long",
+  "answer_key_invalid",
+  "answer_key_not_supported",
+  "regrade_confirmation_required",
   "reason_invalid",
   "file_required",
   "file_type_invalid",
@@ -100,6 +103,16 @@ export type AssessmentActionResult = {
     path: string;
     token: string;
   };
+  /** Staff answer/key/regrade results (server-derived). */
+  affectedAttempts?: number;
+  completedAttempts?: number;
+  attemptCount?: number;
+  attemptIds?: string[];
+  answerId?: string;
+  score?: number | null;
+  maxScore?: number | null;
+  percentage?: number | null;
+  filePath?: string | null;
 };
 
 const trimmed = (max: number, error: string = "instructions_too_long") =>
@@ -681,6 +694,84 @@ export const gradeAttemptSchema = z.object({
     .max(500, { error: "validation_failed" }),
 });
 export type GradeAttemptInput = z.infer<typeof gradeAttemptSchema>;
+
+const staffReason = z.preprocess(
+  (value) =>
+    value === null || (typeof value === "string" && value.trim() === "")
+      ? undefined
+      : value,
+  z.string().trim().max(500, { error: "reason_invalid" }).optional(),
+);
+
+export const editSubmittedAnswerSchema = z.object({
+  attempt_id: z.uuid({ error: "validation_failed" }),
+  question_id: z.uuid({ error: "validation_failed" }),
+  response: z.record(z.string(), z.unknown()).default({}),
+  file_path: z
+    .preprocess(
+      (value) =>
+        value === null ||
+        (typeof value === "string" && value.trim() === "")
+          ? undefined
+          : value,
+      z.string().trim().max(500).optional(),
+    ),
+  clear_file: booleanValue.optional(),
+  reason: staffReason,
+});
+export type EditSubmittedAnswerInput = z.infer<typeof editSubmittedAnswerSchema>;
+
+export const updateAnswerKeySchema = z.object({
+  question_id: z.uuid({ error: "validation_failed" }),
+  correct_option_id: z
+    .uuid({ error: "answer_key_invalid" })
+    .nullish()
+    .optional(),
+  correct_value: z.boolean({ error: "answer_key_invalid" }).nullish().optional(),
+  accepted: z
+    .array(z.string().trim().min(1, { error: "answer_key_invalid" }))
+    .max(20, { error: "answer_key_invalid" })
+    .nullish()
+    .optional(),
+  case_sensitive: booleanValue.optional(),
+  pairs: z
+    .record(
+      z.string(),
+      z.string().trim().min(1, { error: "answer_key_invalid" }),
+    )
+    .nullish()
+    .optional(),
+  reason: staffReason,
+});
+export type UpdateAnswerKeyInput = z.infer<typeof updateAnswerKeySchema>;
+
+export const regradeAttemptSchema = z.object({
+  attempt_id: z.uuid({ error: "validation_failed" }),
+  reason: staffReason,
+});
+export type RegradeAttemptInput = z.infer<typeof regradeAttemptSchema>;
+
+export const regradeAllAttemptsSchema = z.object({
+  assessment_id: z.uuid({ error: "validation_failed" }),
+  confirmed: z.literal(true, { error: "regrade_confirmation_required" }),
+  reason: staffReason,
+});
+export type RegradeAllAttemptsInput = z.infer<typeof regradeAllAttemptsSchema>;
+
+export const regradeAffectedAttemptsSchema = z.object({
+  question_id: z.uuid({ error: "validation_failed" }),
+  confirmed: z.literal(true, { error: "regrade_confirmation_required" }),
+  reason: staffReason,
+});
+export type RegradeAffectedAttemptsInput = z.infer<
+  typeof regradeAffectedAttemptsSchema
+>;
+
+export const replaceAnswerFileSchema = z.object({
+  attempt_id: z.uuid({ error: "validation_failed" }),
+  question_id: z.uuid({ error: "validation_failed" }),
+  reason: staffReason,
+});
 
 export { fieldErrorsFrom };
 export type { FieldErrors };

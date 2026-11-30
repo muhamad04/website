@@ -1,7 +1,9 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { createSignedSubmissionUrl } from "@/lib/assessments/storage";
 import type {
+  AnswerKeyImpact,
   AssessmentAdminEvent,
   AssessmentAttemptRow,
   AssessmentDeletionSummary,
@@ -11,10 +13,13 @@ import type {
   MatchingPairRecord,
   QuestionOptionRecord,
   QuestionRecord,
+  StaffAttemptReview,
+  StaffReviewSection,
   StudentAssessmentOverview,
   StudentAttemptPayload,
   StudentAttemptResult,
 } from "@/lib/domain/types";
+import type { StaffQuestionShape } from "@/lib/assessments/staff-answers";
 import {
   ASSESSMENTS_PAGE_SIZE,
   type AssessmentFilters,
@@ -549,4 +554,212 @@ export async function getStudentAttemptResult(
   }
 
   return { result: data as unknown as StudentAttemptResult, error: null };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Trusted staff answer review                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Loads the staff-only review payload. The RPC re-checks the teacher role,
+ * records an `attempt_answer_viewed` audit event and returns answer keys plus
+ * the per-answer history. Signed file URLs are attached server-side only.
+ */
+export async function getStaffAttemptReview(
+  attemptId: string,
+): Promise<{ review: StaffAttemptReview | null; error: string | null }> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("staff_attempt_review_payload", {
+    p_attempt_id: attemptId,
+  });
+
+  if (error) {
+    console.error("staff attempt review failed", error.message);
+    return { review: null, error: error.message };
+  }
+
+  if (!data || typeof data !== "object") {
+    return { review: null, error: "empty_payload" };
+  }
+
+  const raw = data as StaffAttemptReview;
+  const paths = new Set<string>();
+
+  for (const section of raw.sections ?? []) {
+    for (const question of section.questions ?? []) {
+      if (question.answer?.file_path) {
+        paths.add(question.answer.file_path);
+      }
+      if (question.answer?.original_file_path) {
+        paths.add(question.answer.original_file_path);
+      }
+    }
+  }
+
+  const signed = await Promise.all(
+    Array.from(paths).map(async (path) => {
+      const url = await createSignedSubmissionUrl(path);
+      return [path, url] as const;
+    }),
+  );
+  const urls = new Map(signed);
+
+  const sections: StaffReviewSection[] = (raw.sections ?? []).map((section) => ({
+    ...section,
+    questions: (section.questions ?? []).map((question) => ({
+      ...question,
+      marks: Number(question.marks),
+      answer: question.answer
+        ? {
+            ...question.answer,
+            file_url: question.answer.file_path
+              ? (urls.get(question.answer.file_path) ?? null)
+              : null,
+            original_file_url: question.answer.original_file_path
+              ? (urls.get(question.answer.original_file_path) ?? null)
+              : null,
+            marks_awarded:
+              question.answer.marks_awarded === null
+                ? null
+                : Number(question.answer.marks_awarded),
+            original_marks_awarded:
+              question.answer.original_marks_awarded === null
+                ? null
+                : Number(question.answer.original_marks_awarded),
+          }
+        : null,
+    })),
+  }));
+
+  return {
+    review: {
+      ...raw,
+      attempt: {
+        ...raw.attempt,
+        score: raw.attempt.score === null ? null : Number(raw.attempt.score),
+        max_score:
+          raw.attempt.max_score === null ? null : Number(raw.attempt.max_score),
+        percentage:
+          raw.attempt.percentage === null
+            ? null
+            : Number(raw.attempt.percentage),
+      },
+      sections,
+    },
+    error: null,
+  };
+}
+
+/** Which completed attempts an answer-key change can affect, with history. */
+export async function getAnswerKeyImpact(
+  questionId: string,
+): Promise<AnswerKeyImpact | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("staff_answer_key_impact", {
+    p_question_id: questionId,
+  });
+
+  if (error) {
+    console.error("answer key impact failed", error.message);
+    return null;
+  }
+
+  if (!data || typeof data !== "object") {
+    return null;
+  }
+
+  const raw = data as AnswerKeyImpact;
+
+  return {
+    ...raw,
+    attempts: (raw.attempts ?? []).map((attempt) => ({
+      ...attempt,
+      score: attempt.score === null ? null : Number(attempt.score),
+      max_score:
+        attempt.max_score === null ? null : Number(attempt.max_score),
+    })),
+  };
+}
+
+export type StaffQuestionForEdit = StaffQuestionShape & {
+  assessmentId: string;
+  correctAnswer: unknown;
+};
+
+/**
+ * Loads the identifiers a staff edit must validate against. It does not expose
+ * answer keys to the browser: this is a server-only data helper.
+ */
+export async function getStaffQuestionForEdit(
+  questionId: string,
+): Promise<StaffQuestionForEdit | null> {
+  const supabase = await createClient();
+  const { data: question, error } = await supabase
+    .from("questions")
+    .select(
+      "id, type, section_id, correct_answer, section:assessment_sections!inner ( assessment_id )",
+    )
+    .eq("id", questionId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("staff question lookup failed", error.message);
+    return null;
+  }
+
+  if (!question) {
+    return null;
+  }
+
+  const section = question.section as unknown as {
+    assessment_id: string;
+  } | null;
+
+  if (!section) {
+    return null;
+  }
+
+  const [optionsResult, pairsResult] = await Promise.all([
+    supabase
+      .from("question_options")
+      .select("id, is_correct, position")
+      .eq("question_id", questionId)
+      .order("position", { ascending: true }),
+    supabase
+      .from("matching_pairs")
+      .select("id, right_key, position")
+      .eq("question_id", questionId)
+      .order("position", { ascending: true }),
+  ]);
+
+  if (optionsResult.error || pairsResult.error) {
+    console.error(
+      "staff question shapes failed",
+      optionsResult.error?.message ?? pairsResult.error?.message,
+    );
+    return null;
+  }
+
+  const options = (optionsResult.data ?? []) as Array<{
+    id: string;
+    right_key?: string;
+  }>;
+  const pairs = (pairsResult.data ?? []) as Array<{
+    id: string;
+    right_key: string;
+  }>;
+
+  return {
+    id: questionId,
+    assessmentId: section.assessment_id,
+    type: question.type as StaffQuestionShape["type"],
+    correctAnswer: question.correct_answer,
+    optionIds: options.map((option) => option.id),
+    leftIds: pairs.map((pair) => pair.id),
+    rightKeys: pairs.map((pair) => pair.right_key),
+    pairs: pairs.map((pair) => ({
+      id: pair.id,
+      rightKey: pair.right_key,
+    })),
+  };
 }

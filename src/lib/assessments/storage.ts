@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   ASSESSMENT_BUCKET,
   ASSESSMENT_MAX_FILE_BYTES,
+  buildSubmissionPath,
   isAllowedSubmissionMime,
 } from "@/lib/assessments/files";
 import type { AssessmentErrorCode } from "@/lib/validation/assessments";
@@ -100,6 +101,68 @@ export async function removeSubmissionObject(path: string | null): Promise<void>
     );
   }
 }
+
+/**
+ * Trusted-staff file replacement. The service-role client writes into the
+ * student's own attempt folder, then the stored object is checked with the same
+ * size and MIME rules as a student upload. The database RPC still verifies that
+ * the path belongs to the attempt before the answer references it.
+ */
+export async function uploadStaffReplacementFile(options: {
+  studentId: string;
+  attemptId: string;
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}): Promise<{ ok: true; path: string } | { ok: false; error: AssessmentErrorCode }> {
+  if (options.bytes.byteLength <= 0) {
+    return { ok: false, error: "file_required" };
+  }
+
+  if (options.bytes.byteLength > ASSESSMENT_MAX_FILE_BYTES) {
+    return { ok: false, error: "file_too_large" };
+  }
+
+  if (!isAllowedSubmissionMime(options.mimeType)) {
+    return { ok: false, error: "file_type_invalid" };
+  }
+
+  let admin: ReturnType<typeof createAdminClient>;
+
+  try {
+    admin = createAdminClient();
+  } catch {
+    return { ok: false, error: "service_unavailable" };
+  }
+
+  const path = buildSubmissionPath({
+    studentId: options.studentId,
+    attemptId: options.attemptId,
+    fileName: options.fileName,
+  });
+
+  const { error } = await admin.storage
+    .from(ASSESSMENT_BUCKET)
+    .upload(path, options.bytes, {
+      contentType: options.mimeType,
+      upsert: false,
+    });
+
+  if (error) {
+    console.error("staff replacement upload failed", error.message);
+    return { ok: false, error: "upload_failed" };
+  }
+
+  const verified = await verifySubmissionObject(path);
+
+  if (!verified.ok) {
+    await removeSubmissionObject(path);
+    return { ok: false, error: verified.error };
+  }
+
+  return { ok: true, path };
+}
+
 
 /**
  * Removes files a student uploaded but never attached to an answer.

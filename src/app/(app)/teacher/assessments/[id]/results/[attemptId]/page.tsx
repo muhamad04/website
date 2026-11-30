@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Eye } from "lucide-react";
 import { Bi } from "@/components/bilingual";
 import { PageHeader } from "@/components/layout/page-header";
 import { ManualGradingForm } from "@/components/assessments/manual-grading-form";
@@ -150,16 +150,28 @@ export default async function GradeAttemptPage({
           />
         }
         actions={
-          <Link
-            href={`/teacher/assessments/${data.detail.id}/results`}
-            className={cn(buttonVariants({ variant: "outline" }))}
-          >
-            <ArrowLeft aria-hidden="true" className="size-4" />
-            <Bi
-              en={assessmentsUi.results.backToResults.en}
-              ar={assessmentsUi.results.backToResults.en}
-            />
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href={`/teacher/assessments/${data.detail.id}/results`}
+              className={cn(buttonVariants({ variant: "outline" }))}
+            >
+              <ArrowLeft aria-hidden="true" className="size-4" />
+              <Bi
+                en={assessmentsUi.results.backToResults.en}
+                ar={assessmentsUi.results.backToResults.en}
+              />
+            </Link>
+            <Link
+              href={`/teacher/assessments/${data.detail.id}/results/${attemptId}/answers`}
+              className={cn(buttonVariants({ variant: "default" }))}
+            >
+              <Eye aria-hidden="true" className="size-4" />
+              <Bi
+                en={assessmentsUi.results.reviewAttempt.en}
+                ar={assessmentsUi.results.reviewAttempt.en}
+              />
+            </Link>
+          </div>
         }
       />
 

@@ -668,6 +668,91 @@ export const assessmentsUi = {
     fileAnswer: bi("Uploaded file", "ملف مرفوع"),
     noAnswer: bi("Not answered", "لم تُجب"),
     backToResults: bi("Back to results", "العودة إلى النتائج"),
+    previousAttempt: bi("Previous attempt", "المحاولة السابقة"),
+    nextAttempt: bi("Next attempt", "المحاولة التالية"),
+    reviewTitle: bi("Review attempt answers", "مراجعة إجابات المحاولة"),
+    reviewSubtitle: bi(
+      "Staff-only view of every answer, the correct answer and the full edit history. Changes are recorded.",
+      "عرض خاص بالمعلمين لكل إجابة والإجابة الصحيحة وسجل التعديلات الكامل. تُسجَّل جميع التغييرات.",
+    ),
+    viewAnswers: bi("View answers", "عرض الإجابات"),
+    reviewAttempt: bi("Review attempt", "مراجعة المحاولة"),
+    originalAnswer: bi("Original answer", "الإجابة الأصلية"),
+    currentAnswer: bi("Current answer", "الإجابة الحالية"),
+    correctAnswer: bi("Correct answer (staff only)", "الإجابة الصحيحة (للمعلمين فقط)"),
+    notAnswered: bi("Not answered", "لم تُجب"),
+    manuallyGraded: bi("Manually graded", "تُصحح يدويًا"),
+    scoreLabel: bi("Score", "الدرجة"),
+    originalScore: bi("Original score", "الدرجة الأصلية"),
+    edited: bi("Answer edited", "عُدّلت الإجابة"),
+    keyChanged: bi("Answer key changed", "تغيّرت الإجابة الصحيحة"),
+    editedBy: bi("Edited by", "عدّلها"),
+    editedAt: bi("Edited at", "وقت التعديل"),
+    feedback: bi("Feedback", "الملاحظات"),
+    editAnswer: bi("Edit answer", "تعديل الإجابة"),
+    saveAnswer: bi("Save answer", "حفظ الإجابة"),
+    answerSaved: bi("Answer saved and rescored.", "تم حفظ الإجابة وإعادة احتساب الدرجة."),
+    answerEditWarning: bi(
+      "Editing a submitted answer changes the recorded result and is added to the audit history.",
+      "تعديل إجابة مُسلَّمة يغيّر النتيجة المسجلة ويُضاف إلى سجل التدقيق.",
+    ),
+    changeKey: bi("Correct answer key", "تصحيح الإجابة الصحيحة"),
+    saveKey: bi("Save answer key", "حفظ الإجابة الصحيحة"),
+    keySaved: bi(
+      "Answer key saved. Regrade affected attempts to apply it.",
+      "تم حفظ الإجابة الصحيحة. أعد تصحيح المحاولات المتأثرة لتطبيقها.",
+    ),
+    keyWarning: bi(
+      "Changing the answer key can change many students' scores. Nothing is regraded until you confirm.",
+      "تغيير الإجابة الصحيحة قد يغيّر درجات العديد من الطلاب. لن تتم إعادة التصحيح حتى تؤكد.",
+    ),
+    affectedAttempts: bi("Affected attempts", "المحاولات المتأثرة"),
+    completedAttempts: bi("Completed attempts", "المحاولات المكتملة"),
+    regradeAttempt: bi("Regrade this attempt", "إعادة تصحيح هذه المحاولة"),
+    regradeAll: bi("Regrade all attempts", "إعادة تصحيح جميع المحاولات"),
+    regradeAffected: bi(
+      "Regrade affected attempts",
+      "إعادة تصحيح المحاولات المتأثرة",
+    ),
+    regradeWarning: bi(
+      "Automatic marks are recalculated. Manual marks and feedback are preserved.",
+      "تُعاد الدرجات الآلية احتسابها. تُحفظ الدرجات والملاحظات اليدوية.",
+    ),
+    regradeConfirm: bi(
+      "I understand this recalculates automatic marks for every completed attempt.",
+      "أفهم أن هذا يعيد احتساب الدرجات الآلية لكل محاولة مكتملة.",
+    ),
+    regraded: bi("Attempt regraded.", "تمت إعادة تصحيح المحاولة."),
+    regradedAll: bi("All completed attempts were regraded.", "تمت إعادة تصحيح جميع المحاولات المكتملة."),
+    regradedAffected: bi(
+      "Affected attempts were regraded.",
+      "تمت إعادة تصحيح المحاولات المتأثرة.",
+    ),
+    reasonLabel: bi("Reason (optional)", "السبب (اختياري)"),
+    reasonHint: bi(
+      "Stored in the audit history. Do not include passwords or personal data.",
+      "يُحفظ في سجل التدقيق. لا تُدرج كلمات مرور أو بيانات شخصية.",
+    ),
+    history: bi("Audit history", "سجل التدقيق"),
+    noHistory: bi("No recorded changes.", "لا توجد تغييرات مسجلة."),
+    noAttemptAnswers: bi(
+      "This attempt has no answers to review.",
+      "لا تحتوي هذه المحاولة على إجابات للمراجعة.",
+    ),
+    fileReplace: bi("Replace file", "استبدال الملف"),
+    fileRemove: bi("Remove file", "إزالة الملف"),
+    acceptedAnswers: bi("Accepted answers", "الإجابات المقبولة"),
+    acceptedHint: bi(
+      "One accepted answer per line.",
+      "إجابة مقبولة واحدة في كل سطر.",
+    ),
+    caseSensitive: bi("Case sensitive", "حساس لحالة الأحرف"),
+    matchingKey: bi("Correct matching pairs", "أزواج المطابقة الصحيحة"),
+    trueOption: bi("True", "صحيح"),
+    falseOption: bi("False", "خطأ"),
+    chooseCorrectOption: bi("Choose the correct option", "اختر الخيار الصحيح"),
+    questionMarks: bi("Marks", "الدرجة"),
+    saveFailed: bi("The change could not be saved.", "تعذّر حفظ التغيير."),
   },
   messages: {
     loadFailed: bi(
@@ -765,6 +850,27 @@ export const assessmentEventCopy = mapOf<AssessmentAdminAction>({
   attempt_auto_submitted: bi(
     "Attempt submitted automatically",
     "تم تسليم المحاولة تلقائيًا",
+  ),
+  attempt_answer_viewed: bi(
+    "Student answers viewed",
+    "تم عرض إجابات الطالب",
+  ),
+  attempt_answer_edited: bi(
+    "Student answer edited by staff",
+    "عدّل المعلم إجابة الطالب",
+  ),
+  question_answer_key_changed: bi(
+    "Answer key corrected",
+    "صُححت الإجابة الصحيحة",
+  ),
+  attempt_regraded: bi("Attempt regraded", "أُعيد تصحيح المحاولة"),
+  assessment_attempts_regraded: bi(
+    "All completed attempts regraded",
+    "أُعيد تصحيح جميع المحاولات المكتملة",
+  ),
+  manual_score_changed: bi(
+    "Manual score changed by staff",
+    "غيّر المعلم الدرجة اليدوية",
   ),
   import_started: bi("Assessment import started", "بدأ استيراد اختبار"),
   import_draft_created: bi("Imported draft created", "أُنشئت مسودة مستوردة"),
@@ -962,6 +1068,18 @@ export const assessmentErrorCopy: Record<AssessmentErrorCode, Bilingual> = {
   answer_too_long: bi(
     "Your answer is too long.",
     "إجابتك طويلة جدًا.",
+  ),
+  answer_key_invalid: bi(
+    "The correct answer is not valid for this question.",
+    "الإجابة الصحيحة غير صالحة لهذا السؤال.",
+  ),
+  answer_key_not_supported: bi(
+    "This question type has no editable answer key.",
+    "هذا النوع من الأسئلة ليس له إجابة صحيحة قابلة للتعديل.",
+  ),
+  regrade_confirmation_required: bi(
+    "Confirm the regrade before it can run.",
+    "أكّد إعادة التصحيح قبل تنفيذها.",
   ),
   file_required: bi("Choose a file to upload.", "اختر ملفًا لرفعه."),
   file_type_invalid: bi(
