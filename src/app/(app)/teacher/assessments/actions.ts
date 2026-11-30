@@ -16,6 +16,7 @@ import {
   createAssessmentSchema,
   createQuestionSchema,
   createSectionSchema,
+  deleteAssessmentSchema,
   deleteSectionSchema,
   fieldErrorsFrom,
   gradeAttemptSchema,
@@ -34,6 +35,8 @@ import {
 } from "@/lib/validation/assessments";
 import { requestAttemptSync } from "@/lib/reporting/sync";
 import { resolveStrictSettings } from "@/lib/assessments/strict";
+import { processAssessmentDeletionCleanup } from "@/lib/assessments/deletion";
+import type { AssessmentCleanupResult } from "@/lib/domain/types";
 
 /**
  * Assessment authoring actions. Every entry point begins with requireTeacher(),
@@ -59,6 +62,30 @@ function revalidateAssessmentSurfaces(assessmentId?: string): void {
     revalidatePath(`/teacher/assessments/${assessmentId}`);
     revalidatePath(`/teacher/assessments/${assessmentId}/results`);
     revalidatePath(`/student/assessments/${assessmentId}`);
+  }
+}
+
+/**
+ * Storage cleanup must never turn a committed database deletion into a 500.
+ * The queue remains available for the retry action.
+ */
+async function runAssessmentCleanup(
+  assessmentId: string,
+): Promise<AssessmentCleanupResult> {
+  try {
+    return await processAssessmentDeletionCleanup(assessmentId);
+  } catch (error) {
+    console.error(
+      "assessment cleanup failed unexpectedly",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    return {
+      found: false,
+      removed: 0,
+      pending: 0,
+      failed: 0,
+      complete: false,
+    };
   }
 }
 
@@ -386,6 +413,143 @@ export async function deleteAssessmentAction(
   input: unknown,
 ): Promise<AssessmentActionResult> {
   const staff = await requireTeacher();
+  const parsed = deleteAssessmentSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  // Re-read immediately before deletion. The RPC locks the row and re-checks
+  // the exact title again, so a stale tab cannot delete a changed assessment.
+  const existing = await getTeacherAssessmentById(parsed.data.assessment_id);
+
+  if (!existing) {
+    // A repeated request is safe: process any queue rows left by the first
+    // request instead of failing noisily.
+    const cleanup = await runAssessmentCleanup(parsed.data.assessment_id);
+
+    if (cleanup.found) {
+      revalidateAssessmentSurfaces(parsed.data.assessment_id);
+      return {
+        ok: true,
+        assessmentId: parsed.data.assessment_id,
+        deleted: true,
+        alreadyDeleted: true,
+        cleanup: {
+          removed: cleanup.removed,
+          pending: cleanup.pending,
+          failed: cleanup.failed,
+          complete: cleanup.complete,
+        },
+      };
+    }
+
+    // The assessment is gone but the cleanup queue could not be read. Report
+    // that honestly instead of claiming a clean not-found.
+    if (!cleanup.complete) {
+      return {
+        ok: false,
+        error: "cleanup_incomplete",
+        assessmentId: parsed.data.assessment_id,
+        cleanup: {
+          removed: cleanup.removed,
+          pending: cleanup.pending,
+          failed: cleanup.failed,
+          complete: cleanup.complete,
+        },
+      };
+    }
+
+    return fail("not_found");
+  }
+
+  if (parsed.data.confirmation.trim() !== existing.title_en.trim()) {
+    return fail("confirmation_mismatch");
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("delete_assessment_hard", {
+    p_assessment_id: existing.id,
+    // Send the database's exact title after the trimmed comparison above. This
+    // also handles legacy titles that were stored with surrounding whitespace.
+    p_confirm_title: existing.title_en,
+  });
+
+  if (error) {
+    console.error("assessment hard delete failed", error.message);
+
+    if (error.message.includes("confirmation_mismatch")) {
+      return fail("confirmation_mismatch");
+    }
+    if (error.message.includes("not_authorized")) {
+      return fail("forbidden");
+    }
+    if (error.message.includes("not_found")) {
+      return fail("not_found");
+    }
+
+    return fail(mapWriteError(error.message));
+  }
+
+  const result = data as { deleted?: boolean; reason?: string } | null;
+
+  if (!result?.deleted) {
+    if (result?.reason === "not_found") {
+      const cleanup = await runAssessmentCleanup(existing.id);
+      revalidateAssessmentSurfaces(existing.id);
+      return {
+        ok: true,
+        assessmentId: existing.id,
+        deleted: true,
+        alreadyDeleted: true,
+        cleanup: {
+          removed: cleanup.removed,
+          pending: cleanup.pending,
+          failed: cleanup.failed,
+          complete: cleanup.complete,
+        },
+      };
+    }
+
+    return fail("unknown");
+  }
+
+  // The database commit is final. Storage cannot join that transaction, so the
+  // queue is processed now and any failure is reported instead of pretending
+  // the assessment still exists.
+  const cleanup = await runAssessmentCleanup(existing.id);
+
+  console.info("assessment permanently deleted", {
+    assessmentId: existing.id,
+    actorId: staff.id,
+  });
+
+  revalidateAssessmentSurfaces(existing.id);
+
+  return {
+    ok: true,
+    assessmentId: existing.id,
+    deleted: true,
+    cleanup: {
+      removed: cleanup.removed,
+      pending: cleanup.pending,
+      failed: cleanup.failed,
+      complete: cleanup.complete,
+    },
+  };
+}
+
+/**
+ * Retries Storage removal for an assessment whose database rows are already
+ * gone. It accepts only an assessment ID and can touch only queue rows the
+ * delete RPC created for that ID.
+ */
+export async function retryAssessmentCleanupAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
   const parsed = assessmentIdSchema.safeParse(input);
 
   if (!parsed.success) {
@@ -394,46 +558,35 @@ export async function deleteAssessmentAction(
     });
   }
 
-  const existing = await getTeacherAssessmentById(parsed.data.assessment_id);
+  const cleanup = await runAssessmentCleanup(parsed.data.assessment_id);
+  revalidateAssessmentSurfaces(parsed.data.assessment_id);
 
-  if (!existing) {
-    return fail("not_found");
+  if (!cleanup.complete) {
+    return {
+      ok: false,
+      error: "cleanup_incomplete",
+      assessmentId: parsed.data.assessment_id,
+      cleanup: {
+        removed: cleanup.removed,
+        pending: cleanup.pending,
+        failed: cleanup.failed,
+        complete: cleanup.complete,
+      },
+    };
   }
 
-  const supabase = await createClient();
-  const { count, error: attemptError } = await supabase
-    .from("attempts")
-    .select("id", { count: "exact", head: true })
-    .eq("assessment_id", existing.id);
-
-  if (attemptError) {
-    console.error("assessment attempt count failed", attemptError.message);
-    return fail("unknown");
-  }
-
-  if ((count ?? 0) > 0) {
-    return fail("assessment_has_attempts");
-  }
-
-  const { error } = await supabase
-    .from("assessments")
-    .delete()
-    .eq("id", existing.id);
-
-  if (error) {
-    console.error("assessment delete failed", error.message);
-    return fail(
-      error.message.includes("attempts") ? "assessment_has_attempts" : mapWriteError(error.message),
-    );
-  }
-
-  await logAssessmentEvent(staff.id, existing.id, "deleted", {
-    title_en: existing.title_en,
-    type: existing.type,
-  });
-  revalidateAssessmentSurfaces(existing.id);
-
-  return { ok: true, assessmentId: existing.id };
+  return {
+    ok: true,
+    assessmentId: parsed.data.assessment_id,
+    deleted: true,
+    alreadyDeleted: true,
+    cleanup: {
+      removed: cleanup.removed,
+      pending: cleanup.pending,
+      failed: cleanup.failed,
+      complete: true,
+    },
+  };
 }
 
 /* -------------------------------------------------------------------------- */

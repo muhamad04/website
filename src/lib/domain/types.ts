@@ -346,6 +346,36 @@ export type AssessmentDetail = AssessmentRecord & {
   totalMarks: number;
 };
 
+/** Counts shown on the irreversible-delete confirmation panel. */
+export type AssessmentDeletionSummary = {
+  sections: number;
+  questions: number;
+  attempts: number;
+  answers: number;
+  submissionFiles: number;
+  imports: number;
+  importFiles: number;
+  auditEvents: number;
+  uploadedFiles: number;
+};
+
+/** Outcome of the post-commit Storage cleanup queue. */
+export type AssessmentCleanupResult = {
+  found: boolean;
+  removed: number;
+  pending: number;
+  failed: number;
+  complete: boolean;
+};
+
+/** One assessment with files still waiting in the cleanup queue. */
+export type AssessmentCleanupQueueItem = {
+  assessmentId: string;
+  pending: number;
+  failed: number;
+  total: number;
+};
+
 export type AssessmentAdminAction =
   | "created"
   | "updated"

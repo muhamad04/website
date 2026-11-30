@@ -32,6 +32,8 @@ export const ASSESSMENT_ERROR_CODES = [
   "retake_invalid",
   "availability_invalid",
   "assessment_has_attempts",
+  "confirmation_mismatch",
+  "cleanup_incomplete",
   "assessment_no_questions",
   "assessment_no_gradable_questions",
   "section_not_found",
@@ -81,6 +83,17 @@ export type AssessmentActionResult = {
   questionId?: string;
   attemptId?: string;
   redirectTo?: string;
+  /** True once the assessment row is gone, even if file cleanup is incomplete. */
+  deleted?: boolean;
+  /** A retried delete found only the cleanup queue, not the assessment row. */
+  alreadyDeleted?: boolean;
+  /** Post-commit Storage cleanup outcome. Counts are server-derived. */
+  cleanup?: {
+    removed: number;
+    pending: number;
+    failed: number;
+    complete: boolean;
+  };
   /** Short-lived signed upload details. Never logged or persisted. */
   upload?: {
     bucket: string;
@@ -237,6 +250,20 @@ export type UpdateAssessmentInput = z.infer<typeof updateAssessmentSchema>;
 
 export const assessmentIdSchema = z.object({
   assessment_id: z.uuid({ error: "validation_failed" }),
+});
+
+/**
+ * Permanent deletion accepts only the assessment ID and the exact title the
+ * teacher typed. Paths, counts and table names are never accepted from the
+ * browser; the server derives them from the assessment row.
+ */
+export const deleteAssessmentSchema = z.object({
+  assessment_id: z.uuid({ error: "validation_failed" }),
+  confirmation: z
+    .string()
+    .trim()
+    .min(1, { error: "confirmation_mismatch" })
+    .max(200, { error: "confirmation_mismatch" }),
 });
 
 export const setAssessmentPublishedSchema = z.object({
