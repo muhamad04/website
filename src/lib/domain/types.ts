@@ -393,6 +393,12 @@ export type AssessmentAdminAction =
   | "questions_reordered"
   | "attempt_graded"
   | "attempt_auto_submitted"
+  | "attempt_answer_viewed"
+  | "attempt_answer_edited"
+  | "question_answer_key_changed"
+  | "attempt_regraded"
+  | "assessment_attempts_regraded"
+  | "manual_score_changed"
   | "import_started"
   | "import_draft_created"
   | "import_draft_edited"
@@ -593,4 +599,131 @@ export type AssessmentAttemptRow = {
     full_name_ar: string | null;
     student_number: string | null;
   } | null;
+};
+
+/** Staff-only review payload returned by public.staff_attempt_review_payload. */
+export type StaffReviewAnswer = {
+  id: string;
+  response: Record<string, unknown>;
+  file_path: string | null;
+  file_url: string | null;
+  marks_awarded: number | null;
+  is_correct: boolean | null;
+  feedback_en: string | null;
+  feedback_ar: string | null;
+  graded_by: string | null;
+  graded_at: string | null;
+  original_response: Record<string, unknown> | null;
+  original_file_path: string | null;
+  original_file_url: string | null;
+  original_marks_awarded: number | null;
+  staff_edited_at: string | null;
+  staff_edited_by: string | null;
+};
+
+export type StaffReviewQuestion = {
+  id: string;
+  type: QuestionType;
+  prompt_en: string;
+  help_text_en: string | null;
+  topic_en: string | null;
+  min_words: number | null;
+  max_words: number | null;
+  rubric_en: string | null;
+  marks: number;
+  position: number;
+  grading_method: GradingMethod;
+  correct_answer: unknown;
+  answer_key_updated_at: string | null;
+  answer_key_updated_by: string | null;
+  options: Array<{
+    id: string;
+    label: string;
+    text_en: string;
+    is_correct: boolean;
+    position: number;
+  }>;
+  pairs: Array<{
+    id: string;
+    left_text_en: string;
+    right_text_en: string;
+    right_key: string;
+    position: number;
+  }>;
+  answer: StaffReviewAnswer | null;
+};
+
+export type StaffReviewSection = {
+  id: string;
+  kind: SectionKind;
+  title_en: string;
+  instructions_en: string | null;
+  passage_en: string | null;
+  dialogue_lines: DialogueLine[];
+  position: number;
+  questions: StaffReviewQuestion[];
+};
+
+export type StaffReviewAuditEvent = {
+  id: string;
+  action: AssessmentAdminAction;
+  actor_id: string | null;
+  actor_name: string | null;
+  detail: Record<string, unknown>;
+  created_at: string;
+};
+
+export type StaffAttemptReview = {
+  attempt: {
+    id: string;
+    assessment_id: string;
+    student_id: string;
+    attempt_number: number;
+    status: AttemptStatus;
+    started_at: string;
+    expires_at: string;
+    submitted_at: string | null;
+    submission_reason: SubmissionReason | null;
+    score: number | null;
+    max_score: number | null;
+    percentage: number | null;
+    manual_review_status: ManualReviewStatus;
+    graded_at: string | null;
+    graded_by: string | null;
+  };
+  assessment: {
+    id: string;
+    title_en: string;
+    title_ar: string;
+    type: AssessmentType;
+    grading_mode: GradingMode;
+    results_visibility: ResultsVisibility;
+    strict_exam_mode: boolean;
+  };
+  student: {
+    id: string;
+    full_name_en: string;
+    full_name_ar: string | null;
+    student_number: string | null;
+  };
+  sections: StaffReviewSection[];
+  history: StaffReviewAuditEvent[];
+};
+
+/** Preview of which completed attempts an answer-key change can affect. */
+export type AnswerKeyImpact = {
+  question_id: string;
+  assessment_id: string;
+  completed_attempts: number;
+  affected_attempts: number;
+  attempts: Array<{
+    id: string;
+    attempt_number: number;
+    student_name: string;
+    submitted_at: string | null;
+    score: number | null;
+    max_score: number | null;
+    has_answer: boolean;
+  }>;
+  history: StaffReviewAuditEvent[];
 };

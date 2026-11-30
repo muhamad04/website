@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ClipboardList, Inbox, PencilLine } from "lucide-react";
+import { ArrowLeft, ClipboardList, Eye, Inbox, PencilLine } from "lucide-react";
 import { Bi } from "@/components/bilingual";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { RegradeAllAttemptsControl } from "@/components/assessments/staff-answer-review";
 import { requireTeacher } from "@/lib/auth/dal";
 import { maybeFinalizeStaleAttempts } from "@/lib/assessments/lazy-sweep";
 import {
@@ -107,6 +108,17 @@ export default async function AssessmentResultsPage({
           }
         />
       ) : (
+        <>
+        <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
+          <RegradeAllAttemptsControl
+            assessmentId={assessment.id}
+            completedAttempts={
+              result.attempts.filter((attempt) =>
+                ["submitted", "grading", "graded"].includes(attempt.status),
+              ).length
+            }
+          />
+        </div>
         <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
           <table className="w-full min-w-[64rem] border-collapse text-sm">
             <thead>
@@ -277,28 +289,49 @@ export default async function AssessmentResultsPage({
                     </td>
                     <td className="px-4 py-3">{reviewLabel}</td>
                     <td className="px-4 py-3 text-right">
-                      {attempt.status === "grading" ||
+                      {attempt.status === "submitted" ||
+                      attempt.status === "grading" ||
                       attempt.status === "graded" ? (
-                        <Link
-                          href={`/teacher/assessments/${assessment.id}/results/${attempt.id}`}
-                          className={cn(
-                            buttonVariants({ variant: "outline", size: "sm" }),
-                          )}
-                        >
-                          <PencilLine aria-hidden="true" className="size-3.5" />
-                          <Bi
-                            en={
-                              attempt.manual_review_status === "pending"
-                                ? assessmentsUi.results.grade.en
-                                : assessmentsUi.results.review.en
-                            }
-                            ar={
-                              attempt.manual_review_status === "pending"
-                                ? assessmentsUi.results.grade.en
-                                : assessmentsUi.results.review.en
-                            }
-                          />
-                        </Link>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {attempt.status === "grading" ||
+                          attempt.status === "graded" ? (
+                            <Link
+                              href={`/teacher/assessments/${assessment.id}/results/${attempt.id}`}
+                              className={cn(
+                                buttonVariants({ variant: "outline", size: "sm" }),
+                              )}
+                            >
+                              <PencilLine aria-hidden="true" className="size-3.5" />
+                              <Bi
+                                en={
+                                  attempt.manual_review_status === "pending"
+                                    ? assessmentsUi.results.grade.en
+                                    : assessmentsUi.results.review.en
+                                }
+                                ar={
+                                  attempt.manual_review_status === "pending"
+                                    ? assessmentsUi.results.grade.en
+                                    : assessmentsUi.results.review.en
+                                }
+                              />
+                            </Link>
+                          ) : null}
+                          <Link
+                            href={`/teacher/assessments/${assessment.id}/results/${attempt.id}/answers`}
+                            className={cn(
+                              buttonVariants({
+                                variant: "ghost",
+                                size: "sm",
+                              }),
+                            )}
+                          >
+                            <Eye aria-hidden="true" className="size-3.5" />
+                            <Bi
+                              en={assessmentsUi.results.viewAnswers.en}
+                              ar={assessmentsUi.results.viewAnswers.en}
+                            />
+                          </Link>
+                        </div>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                           <ClipboardList aria-hidden="true" className="size-3.5" />
@@ -312,6 +345,7 @@ export default async function AssessmentResultsPage({
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { requireTeacher } from "@/lib/auth/dal";
 import {
   getAssessmentDetail,
+  getStaffQuestionForEdit,
   getTeacherAssessmentById,
 } from "@/lib/data/assessments";
 import { gradeExists } from "@/lib/data/resources";
@@ -18,14 +19,20 @@ import {
   createSectionSchema,
   deleteAssessmentSchema,
   deleteSectionSchema,
+  editSubmittedAnswerSchema,
   fieldErrorsFrom,
   gradeAttemptSchema,
   isWritingType,
   moveQuestionSchema,
   questionIdSchema,
+  regradeAllAttemptsSchema,
+  regradeAffectedAttemptsSchema,
+  regradeAttemptSchema,
   reorderQuestionsSchema,
   reorderSectionsSchema,
+  replaceAnswerFileSchema,
   setAssessmentPublishedSchema,
+  updateAnswerKeySchema,
   updateAssessmentSchema,
   updateQuestionSchema,
   updateSectionSchema,
@@ -33,6 +40,18 @@ import {
   type AssessmentActionResult,
   type AssessmentErrorCode,
 } from "@/lib/validation/assessments";
+import {
+  buildStaffAnswerKey,
+  sanitizeStaffAnswerResponse,
+} from "@/lib/assessments/staff-answers";
+import {
+  isAllowedSubmissionMime,
+  ASSESSMENT_MAX_FILE_BYTES,
+} from "@/lib/assessments/files";
+import {
+  removeSubmissionObject,
+  uploadStaffReplacementFile,
+} from "@/lib/assessments/storage";
 import { requestAttemptSync } from "@/lib/reporting/sync";
 import { resolveStrictSettings } from "@/lib/assessments/strict";
 import { processAssessmentDeletionCleanup } from "@/lib/assessments/deletion";
@@ -122,6 +141,29 @@ function mapWriteError(message: string): AssessmentErrorCode {
   if (message.includes("row-level security")) {
     return "forbidden";
   }
+  return "unknown";
+}
+
+function mapStaffRpcError(message: string): AssessmentErrorCode {
+  if (message.includes("not_authorized")) return "forbidden";
+  if (message.includes("attempt_not_found")) return "attempt_not_found";
+  if (message.includes("attempt_not_submitted")) return "attempt_not_submitted";
+  if (message.includes("question_not_in_attempt")) return "answer_invalid";
+  if (message.includes("question_not_found")) return "question_not_found";
+  if (message.includes("assessment_not_found")) return "not_found";
+  if (message.includes("invalid_answer_response")) return "answer_invalid";
+  if (message.includes("answer_too_long")) return "answer_too_long";
+  if (message.includes("reason_invalid")) return "reason_invalid";
+  if (message.includes("invalid_file_path")) return "answer_invalid";
+  if (message.includes("answer_key_not_supported")) {
+    return "answer_key_not_supported";
+  }
+  if (message.includes("answer_key_invalid")) return "answer_key_invalid";
+  if (message.includes("invalid_marks")) return "question_marks_invalid";
+  if (message.includes("assessment_has_no_marks")) {
+    return "assessment_no_questions";
+  }
+  if (message.includes("row-level security")) return "forbidden";
   return "unknown";
 }
 
@@ -1326,6 +1368,21 @@ export async function gradeAttemptAction(
     return fail("attempt_not_submitted");
   }
 
+  const { data: previousAnswers } = await supabase
+    .from("answers")
+    .select("id, marks_awarded")
+    .eq("attempt_id", attempt.id)
+    .in(
+      "id",
+      parsed.data.grades.map((grade) => grade.answer_id),
+    );
+  const previousMarks = new Map(
+    (previousAnswers ?? []).map((answer) => [
+      answer.id as string,
+      answer.marks_awarded as number | null,
+    ]),
+  );
+
   const { error } = await supabase.rpc("teacher_grade_attempt", {
     p_attempt_id: parsed.data.attempt_id,
     p_grades: parsed.data.grades.map((grade) => ({
@@ -1354,6 +1411,19 @@ export async function gradeAttemptAction(
     attempt_id: attempt.id,
     answers: parsed.data.grades.length,
   });
+  await logAssessmentEvent(
+    staff.id,
+    attempt.assessment_id,
+    "manual_score_changed",
+    {
+      attempt_id: attempt.id,
+      changes: parsed.data.grades.map((grade) => ({
+        answer_id: grade.answer_id,
+        old_score: previousMarks.get(grade.answer_id) ?? null,
+        new_score: Number(grade.marks_awarded),
+      })),
+    },
+  );
   revalidateAssessmentSurfaces(attempt.assessment_id);
   revalidatePath(
     `/teacher/assessments/${attempt.assessment_id}/results/${attempt.id}`,
@@ -1370,5 +1440,497 @@ export async function gradeAttemptAction(
     ok: true,
     assessmentId: attempt.assessment_id,
     attemptId: attempt.id,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Trusted-staff answer review, answer editing and regrading                  */
+/* -------------------------------------------------------------------------- */
+
+async function loadAttemptForStaffWrite(attemptId: string): Promise<
+  | {
+      ok: true;
+      attempt: {
+        id: string;
+        assessment_id: string;
+        student_id: string;
+        status: string;
+      };
+    }
+  | { ok: false; error: AssessmentErrorCode }
+> {
+  const supabase = await createClient();
+  const { data: attempt, error } = await supabase
+    .from("attempts")
+    .select("id, assessment_id, student_id, status")
+    .eq("id", attemptId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("staff attempt lookup failed", error.message);
+    return { ok: false, error: "unknown" };
+  }
+
+  if (!attempt) {
+    return { ok: false, error: "attempt_not_found" };
+  }
+
+  if (!["submitted", "grading", "graded"].includes(attempt.status)) {
+    return { ok: false, error: "attempt_not_submitted" };
+  }
+
+  return { ok: true, attempt };
+}
+
+function staffResultFromRpc(data: unknown): Partial<AssessmentActionResult> {
+  const record =
+    data && typeof data === "object"
+      ? (data as Record<string, unknown>)
+      : {};
+  const result: Partial<AssessmentActionResult> = {};
+
+  if (typeof record.attempt_id === "string") {
+    result.attemptId = record.attempt_id;
+  }
+  if (typeof record.assessment_id === "string") {
+    result.assessmentId = record.assessment_id;
+  }
+  if (typeof record.answer_id === "string") {
+    result.answerId = record.answer_id;
+  }
+  if (record.score === null) {
+    result.score = null;
+  } else if (record.score !== undefined) {
+    result.score = Number(record.score);
+  }
+  if (record.max_score === null) {
+    result.maxScore = null;
+  } else if (record.max_score !== undefined) {
+    result.maxScore = Number(record.max_score);
+  }
+  if (record.percentage === null) {
+    result.percentage = null;
+  } else if (record.percentage !== undefined) {
+    result.percentage = Number(record.percentage);
+  }
+  if (typeof record.affected_attempts === "number") {
+    result.affectedAttempts = record.affected_attempts;
+  }
+  if (typeof record.completed_attempts === "number") {
+    result.completedAttempts = record.completed_attempts;
+  }
+  if (typeof record.attempt_count === "number") {
+    result.attemptCount = record.attempt_count;
+  }
+  if (Array.isArray(record.attempt_ids)) {
+    result.attemptIds = record.attempt_ids.filter(
+      (item): item is string => typeof item === "string",
+    );
+  }
+
+  return result;
+}
+
+function scheduleAttemptSync(attemptId: string): void {
+  try {
+    after(() => requestAttemptSync(attemptId));
+  } catch {
+    // Outside a request scope; the reporting retry can sync it later.
+  }
+}
+
+/**
+ * Edits one submitted answer. The browser only supplies the attempt, question
+ * and response value; option ids, left pair ids, right keys and file paths are
+ * validated against the stored question, and the RPC rechecks everything.
+ */
+export async function editAttemptAnswerAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+  const parsed = editSubmittedAnswerSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const attemptResult = await loadAttemptForStaffWrite(parsed.data.attempt_id);
+
+  if (!attemptResult.ok) {
+    return fail(attemptResult.error);
+  }
+
+  const attempt = attemptResult.attempt;
+  const question = await getStaffQuestionForEdit(parsed.data.question_id);
+
+  if (!question || question.assessmentId !== attempt.assessment_id) {
+    return fail("answer_invalid");
+  }
+
+  const sanitized = sanitizeStaffAnswerResponse(question, parsed.data.response);
+
+  if (!sanitized.ok) {
+    return fail(sanitized.error);
+  }
+
+  const isFile = question.type === "file_upload";
+
+  if (isFile && parsed.data.file_path) {
+    return fail("answer_invalid");
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("staff_edit_answer", {
+    p_attempt_id: attempt.id,
+    p_question_id: question.id,
+    p_response: sanitized.response,
+    p_file_path: null,
+    p_clear_file: isFile ? Boolean(parsed.data.clear_file) : false,
+    p_reason: parsed.data.reason ?? null,
+  });
+
+  if (error) {
+    console.error("staff_edit_answer failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  revalidateAssessmentSurfaces(attempt.assessment_id);
+  revalidatePath(
+    `/teacher/assessments/${attempt.assessment_id}/results/${attempt.id}`,
+  );
+  scheduleAttemptSync(attempt.id);
+
+  return {
+    ok: true,
+    assessmentId: attempt.assessment_id,
+    attemptId: attempt.id,
+    questionId: question.id,
+    ...staffResultFromRpc(data),
+  };
+}
+
+/**
+ * Replaces or removes a submitted upload. Files are written with the service
+ * role into the student's own attempt folder and verified for size and MIME
+ * type before the answer references them. The previous object is retained for
+ * the audit trail.
+ */
+export async function replaceAttemptAnswerFileAction(
+  formData: FormData,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+
+  const parsed = replaceAnswerFileSchema.safeParse({
+    attempt_id: formData.get("attempt_id"),
+    question_id: formData.get("question_id"),
+    reason: formData.get("reason"),
+  });
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const attemptResult = await loadAttemptForStaffWrite(parsed.data.attempt_id);
+
+  if (!attemptResult.ok) {
+    return fail(attemptResult.error);
+  }
+
+  const attempt = attemptResult.attempt;
+  const question = await getStaffQuestionForEdit(parsed.data.question_id);
+
+  if (!question || question.assessmentId !== attempt.assessment_id) {
+    return fail("answer_invalid");
+  }
+
+  if (question.type !== "file_upload") {
+    return fail("answer_invalid");
+  }
+
+  const file = formData.get("file");
+  const remove = formData.get("remove") === "true";
+  const supabase = await createClient();
+  let filePath: string | null = null;
+
+  if (!remove && !(file instanceof File && file.size > 0)) {
+    return fail("file_required");
+  }
+
+  if (file instanceof File && file.size > 0) {
+    if (file.size > ASSESSMENT_MAX_FILE_BYTES) {
+      return fail("file_too_large");
+    }
+
+    if (!isAllowedSubmissionMime(file.type)) {
+      return fail("file_type_invalid");
+    }
+
+    const uploaded = await uploadStaffReplacementFile({
+      studentId: attempt.student_id,
+      attemptId: attempt.id,
+      fileName: file.name,
+      mimeType: file.type,
+      bytes: new Uint8Array(await file.arrayBuffer()),
+    });
+
+    if (!uploaded.ok) {
+      return fail(uploaded.error);
+    }
+
+    filePath = uploaded.path;
+  }
+
+  const { data, error } = await supabase.rpc("staff_edit_answer", {
+    p_attempt_id: attempt.id,
+    p_question_id: question.id,
+    p_response: {},
+    p_file_path: filePath,
+    p_clear_file: remove,
+    p_reason: parsed.data.reason ?? null,
+  });
+
+  if (error) {
+    if (filePath) {
+      await removeSubmissionObject(filePath);
+    }
+    console.error("staff_edit_answer (file) failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  revalidateAssessmentSurfaces(attempt.assessment_id);
+  revalidatePath(
+    `/teacher/assessments/${attempt.assessment_id}/results/${attempt.id}`,
+  );
+  scheduleAttemptSync(attempt.id);
+
+  return {
+    ok: true,
+    assessmentId: attempt.assessment_id,
+    attemptId: attempt.id,
+    questionId: question.id,
+    filePath,
+    ...staffResultFromRpc(data),
+  };
+}
+
+/**
+ * Corrects an answer key. This does not regrade anything by itself: the review
+ * UI shows the affected attempts and asks for explicit confirmation before
+ * calling the regrade actions.
+ */
+export async function updateAnswerKeyAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+  const parsed = updateAnswerKeySchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const question = await getStaffQuestionForEdit(parsed.data.question_id);
+
+  if (!question) {
+    return fail("question_not_found");
+  }
+
+  const key = buildStaffAnswerKey(question, {
+    correctOptionId: parsed.data.correct_option_id ?? null,
+    correctValue: parsed.data.correct_value ?? null,
+    accepted: parsed.data.accepted ?? null,
+    caseSensitive: parsed.data.case_sensitive ?? false,
+    pairs: parsed.data.pairs ?? null,
+  });
+
+  if (!key.ok) {
+    return fail(key.error);
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("staff_update_answer_key", {
+    p_question_id: question.id,
+    p_correct_answer: key.correctAnswer,
+    p_correct_option_id: key.correctOptionId,
+    p_reason: parsed.data.reason ?? null,
+  });
+
+  if (error) {
+    console.error("staff_update_answer_key failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  revalidateAssessmentSurfaces(question.assessmentId);
+  revalidatePath(`/teacher/assessments/${question.assessmentId}`);
+
+  return {
+    ok: true,
+    assessmentId: question.assessmentId,
+    questionId: question.id,
+    ...staffResultFromRpc(data),
+  };
+}
+
+/** Regrades automatic marks for one completed attempt. Manual marks stay. */
+export async function regradeAttemptAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+  const parsed = regradeAttemptSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const attemptResult = await loadAttemptForStaffWrite(parsed.data.attempt_id);
+
+  if (!attemptResult.ok) {
+    return fail(attemptResult.error);
+  }
+
+  const attempt = attemptResult.attempt;
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("staff_regrade_attempt", {
+    p_attempt_id: attempt.id,
+    p_reason: parsed.data.reason ?? null,
+  });
+
+  if (error) {
+    console.error("staff_regrade_attempt failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  revalidateAssessmentSurfaces(attempt.assessment_id);
+  revalidatePath(
+    `/teacher/assessments/${attempt.assessment_id}/results/${attempt.id}`,
+  );
+  scheduleAttemptSync(attempt.id);
+
+  return {
+    ok: true,
+    assessmentId: attempt.assessment_id,
+    attemptId: attempt.id,
+    ...staffResultFromRpc(data),
+  };
+}
+
+/**
+ * Regrades every completed attempt in one assessment. Requires an explicit
+ * confirmation flag so a stale or accidental click cannot mass-update scores.
+ */
+export async function regradeAllAttemptsAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+  const parsed = regradeAllAttemptsSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const supabase = await createClient();
+  const { data: assessment } = await supabase
+    .from("assessments")
+    .select("id")
+    .eq("id", parsed.data.assessment_id)
+    .maybeSingle();
+
+  if (!assessment) {
+    return fail("not_found");
+  }
+
+  const { data, error } = await supabase.rpc("staff_regrade_all_attempts", {
+    p_assessment_id: assessment.id,
+    p_reason: parsed.data.reason ?? null,
+  });
+
+  if (error) {
+    console.error("staff_regrade_all_attempts failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  const result = staffResultFromRpc(data);
+
+  for (const attemptId of result.attemptIds ?? []) {
+    scheduleAttemptSync(attemptId);
+    revalidatePath(
+      `/teacher/assessments/${assessment.id}/results/${attemptId}`,
+    );
+  }
+
+  revalidateAssessmentSurfaces(assessment.id);
+
+  return {
+    ok: true,
+    assessmentId: assessment.id,
+    ...result,
+  };
+}
+
+/**
+ * Regrades only the completed attempts that answered one corrected question.
+ * The RPC re-checks the teacher role, scopes the attempt list to the question's
+ * assessment and appends one audit event for the run.
+ */
+export async function regradeAffectedAttemptsAction(
+  input: unknown,
+): Promise<AssessmentActionResult> {
+  await requireTeacher();
+  const parsed = regradeAffectedAttemptsSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return fail("validation_failed", {
+      fieldErrors: fieldErrorsFrom(parsed.error.issues),
+    });
+  }
+
+  const question = await getStaffQuestionForEdit(parsed.data.question_id);
+
+  if (!question) {
+    return fail("question_not_found");
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc(
+    "staff_regrade_question_attempts",
+    {
+      p_question_id: question.id,
+      p_reason: parsed.data.reason ?? null,
+    },
+  );
+
+  if (error) {
+    console.error("staff_regrade_question_attempts failed", error.message);
+    return fail(mapStaffRpcError(error.message));
+  }
+
+  const result = staffResultFromRpc(data);
+
+  for (const attemptId of result.attemptIds ?? []) {
+    scheduleAttemptSync(attemptId);
+    revalidatePath(
+      `/teacher/assessments/${question.assessmentId}/results/${attemptId}`,
+    );
+    revalidatePath(
+      `/teacher/assessments/${question.assessmentId}/results/${attemptId}/answers`,
+    );
+  }
+
+  revalidateAssessmentSurfaces(question.assessmentId);
+
+  return {
+    ok: true,
+    assessmentId: question.assessmentId,
+    questionId: question.id,
+    ...result,
   };
 }

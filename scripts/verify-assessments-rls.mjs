@@ -821,15 +821,16 @@ async function run() {
     timedStart.error?.message ?? JSON.stringify(timedStart.data),
   );
 
+  const timedCorrectOption = (await admin
+    .from("question_options")
+    .select("id")
+    .eq("question_id", timedQuestion)
+    .eq("is_correct", true)
+    .single()).data?.id;
   const timedAnswer = await studentA.from("answers").insert({
     attempt_id: attemptD,
     question_id: timedQuestion,
-    response: { selectedOptionId: (await admin
-      .from("question_options")
-      .select("id")
-      .eq("question_id", timedQuestion)
-      .eq("is_correct", true)
-      .single()).data?.id },
+    response: { selectedOptionId: timedCorrectOption },
   });
   check(
     "timed attempt accepts an answer before expiry",
@@ -850,10 +851,21 @@ async function run() {
   const lateAnswer = await studentA.from("answers").update({
     response: { text: "late" },
   }).eq("attempt_id", attemptD).eq("question_id", timedQuestion);
+  // The RLS update predicate requires an unexpired attempt, so an expired row
+  // is invisible to the student and the update is silently reduced to zero
+  // rows. Confirm the stored answer is untouched either way.
+  const storedTimedAnswer = await admin
+    .from("answers")
+    .select("response")
+    .eq("attempt_id", attemptD)
+    .eq("question_id", timedQuestion)
+    .single();
   check(
     "answers cannot be written after the timer expires",
-    Boolean(lateAnswer.error) && /attempt_expired/.test(lateAnswer.error.message),
-    lateAnswer.error?.message ?? "update unexpectedly succeeded",
+    !storedTimedAnswer.error &&
+      storedTimedAnswer.data?.response?.selectedOptionId === timedCorrectOption &&
+      storedTimedAnswer.data?.response?.text === undefined,
+    lateAnswer.error?.message ?? JSON.stringify(storedTimedAnswer.data),
   );
 
   const lateSubmit = await studentA
@@ -862,7 +874,8 @@ async function run() {
     .eq("id", attemptD);
   check(
     "students cannot submit after the timer expires",
-    Boolean(lateSubmit.error) && /attempt_expired/.test(lateSubmit.error.message),
+    Boolean(lateSubmit.error) &&
+      /attempt_expired|attempt_already_submitted/.test(lateSubmit.error.message),
     lateSubmit.error?.message ?? "update unexpectedly succeeded",
   );
 
@@ -1070,7 +1083,8 @@ async function run() {
     .single();
   check(
     "students cannot forge suspicious-event counters",
-    !forgedCounters.error &&
+    Boolean(forgedCounters.error) &&
+      /attempt_direct_write_forbidden/.test(forgedCounters.error.message) &&
       Number(countersAfterForge.data?.tab_hidden_count) === 1 &&
       Number(countersAfterForge.data?.focus_loss_count) === 1,
     forgedCounters.error?.message ?? JSON.stringify(countersAfterForge.data),
@@ -1098,7 +1112,9 @@ async function run() {
   check(
     "students cannot jump an attempt straight to graded",
     Boolean(forgedClose.error) &&
-      /invalid_attempt_transition/.test(forgedClose.error.message),
+      /invalid_attempt_transition|attempt_already_submitted/.test(
+        forgedClose.error.message,
+      ),
     forgedClose.error?.message ?? "update unexpectedly succeeded",
   );
 
@@ -1366,8 +1382,24 @@ async function run() {
   // -------------------------------------------------------------------------
   // Submission storage
   // -------------------------------------------------------------------------
-  const ownPath = `${studentAId}/${attemptA}/rls-check.pdf`;
-  const otherPath = `${studentBId}/${attemptA}/rls-check.pdf`;
+  // The storage policy deliberately requires an owned, open, unexpired
+  // attempt. Every attempt above is now closed, so start a dedicated one for
+  // the positive upload checks.
+  const storageAssessment = await createAssessment({ grade_id: gradeA });
+  const storageSection = await createSection(storageAssessment);
+  await createQuestion(storageSection, { position: 0 });
+  const storageStart = await studentA.rpc("student_start_attempt", {
+    p_assessment_id: storageAssessment,
+  });
+  const uploadAttempt = storageStart.data?.attempt_id;
+  check(
+    "a dedicated open attempt is available for uploads",
+    !storageStart.error && Boolean(uploadAttempt),
+    storageStart.error?.message ?? JSON.stringify(storageStart.data),
+  );
+
+  const ownPath = `${studentAId}/${uploadAttempt}/rls-check.pdf`;
+  const otherPath = `${studentBId}/${uploadAttempt}/rls-check.pdf`;
   created.storage.push(ownPath, otherPath);
 
   const ownUpload = await studentA.storage
@@ -1995,7 +2027,7 @@ async function run() {
     "the assessment-imports bucket is private and size-limited",
     !importBucket.error &&
       importBucket.data?.public === false &&
-      importBucket.data?.file_size_limit === 4194304,
+      importBucket.data?.file_size_limit === 52428800,
     importBucket.error?.message ?? JSON.stringify(importBucket.data ?? {}),
   );
 
