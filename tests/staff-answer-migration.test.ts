@@ -10,6 +10,14 @@ const sql = readFileSync(
   "utf8",
 );
 
+const permissionsSql = readFileSync(
+  join(
+    process.cwd(),
+    "supabase/migrations/20261130130000_staff_answer_review_permissions.sql",
+  ),
+  "utf8",
+);
+
 function functionBody(name: string): string {
   const start = sql.indexOf(`function public.${name}`);
   const end = sql.indexOf("end;\n$$;", start);
@@ -300,5 +308,21 @@ describe("staff answer review migration", () => {
     expect(sql).toMatch(
       /revoke all on function public\.staff_regrade_all_attempts\([^)]*\) from public, anon/i,
     );
+  });
+
+  it("closes internal grading helpers to every client role", () => {
+    for (const name of [
+      "answer_text_normalize",
+      "grade_answer_automatically",
+      "recalculate_attempt_totals",
+      "regrade_attempt_internal",
+    ]) {
+      expect(permissionsSql).toMatch(
+        new RegExp(
+          `revoke all on function public\\.${name}\\([^)]*\\)\\s+from public, anon, authenticated`,
+          "i",
+        ),
+      );
+    }
   });
 });
